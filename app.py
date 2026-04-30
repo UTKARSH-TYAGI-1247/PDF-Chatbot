@@ -32,12 +32,11 @@ uploaded_files = st.file_uploader(
     "Upload PDFs", type="pdf", accept_multiple_files=True
 )
 
-# Cache (fix applied)
+# Cache vectorstore
 @st.cache_resource
 def create_vectorstore(_texts):
     embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
     return FAISS.from_documents(_texts, embeddings)
-
 
 if uploaded_files:
     all_docs = []
@@ -57,7 +56,7 @@ if uploaded_files:
     )
     texts = text_splitter.split_documents(all_docs)
 
-    # Create vectorstore (cached + session)
+    # Create vectorstore (cached)
     if "vectorstore" not in st.session_state:
         st.session_state.vectorstore = create_vectorstore(texts)
 
@@ -71,7 +70,8 @@ if uploaded_files:
     query = st.chat_input("Ask something about your PDF...")
 
     if query:
-        docs = vectorstore.similarity_search(query, k=3)
+        # 🔥 Increased k for better retrieval
+        docs = vectorstore.similarity_search(query, k=5)
 
         llm = ChatGroq(
             groq_api_key=os.getenv("GROQ_API_KEY"),
@@ -80,11 +80,14 @@ if uploaded_files:
 
         chain = load_qa_chain(llm, chain_type="stuff")
 
+        # 🔥 Balanced prompt (not too strict)
         response = chain.run(
             input_documents=docs,
             question=f"""
-            Answer ONLY using the provided context.
-            If answer is not in context, say "Not found in document".
+            Answer using the provided context.
+
+            If exact answer is not found, try to infer from related information in the document.
+            Do not hallucinate.
 
             Question: {query}
             """
@@ -100,7 +103,7 @@ if uploaded_files:
         else:
             st.chat_message("assistant").write(item[1])
 
-            # Better source display
+            # Sources
             st.markdown("### 📌 Sources Used")
             for i, doc in enumerate(item[2]):
                 page = doc.metadata.get("page", "N/A")
@@ -108,7 +111,7 @@ if uploaded_files:
                     page += 1
                 st.markdown(f"- 📄 **Source {i+1}** → Page {page}")
 
-    # Summary feature
+    # Summary button
     if st.button("📄 Summarize Document"):
         summary_docs = texts[:5]
 
